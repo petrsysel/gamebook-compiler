@@ -7,7 +7,6 @@ export type GamebookSettings = {
 	title: string;
 	openAfterCompile: boolean;
 	openTarget: "file" | "folder";
-	generatePdf: boolean;
 };
 
 export const DEFAULT_SETTINGS: GamebookSettings = {
@@ -16,7 +15,6 @@ export const DEFAULT_SETTINGS: GamebookSettings = {
 	title: "Gamebook",
 	openAfterCompile: false,
 	openTarget: "folder",
-	generatePdf: true,
 };
 
 export class GamebookSettingTab extends PluginSettingTab {
@@ -46,7 +44,7 @@ export class GamebookSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Output folder")
-			.setDesc("Vault-relative folder where compiled HTML is stored.")
+			.setDesc("Vault-relative folder where compiled DOCX is stored.")
 			.addText((text) =>
 				text
 					.setPlaceholder("gamebook-output")
@@ -59,7 +57,7 @@ export class GamebookSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Gamebook title")
-			.setDesc("Title used in the generated HTML document.")
+			.setDesc("Default title used in generated documents when metadata file has no title.")
 			.addText((text) =>
 				text
 					.setPlaceholder("Gamebook")
@@ -94,14 +92,5 @@ export class GamebookSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName("Generate PDF")
-			.setDesc("Generate gamebook.pdf together with gamebook.html.")
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.generatePdf).onChange(async (value) => {
-					this.plugin.settings.generatePdf = value;
-					await this.plugin.saveSettings();
-				}),
-			);
 	}
 }

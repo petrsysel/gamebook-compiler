@@ -1,15 +1,11 @@
-import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+﻿import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { assignNumbers } from "./compiler/assignNumbers";
 import { collectGraph } from "./compiler/collectGraph";
+import { MissingLink } from "./compiler/types";
 import { replaceLinks } from "./compiler/replaceLinks";
 import { applyCzechNonBreakingSpaces } from "./compiler/typography";
-import { renderHtmlDocument } from "./renderer/renderHtml";
-import { renderMarkdown } from "./renderer/renderMarkdown";
-import { renderPdfDocumentWithFrontMatter } from "./renderer/renderPdf";
-import { DEFAULT_SETTINGS, GamebookSettingTab, GamebookSettings } from "./settings";
-import { DEFAULT_GAMEBOOK_THEME } from "./styles/defaultTheme";
-import { MissingLink } from "./compiler/types";
 import { renderDocxDocumentWithFrontMatter } from "./renderer/renderDocx";
+import { DEFAULT_SETTINGS, GamebookSettingTab, GamebookSettings } from "./settings";
 
 const BOOK_CONTENT_FOLDER = "gamebook";
 const METADATA_PATH = `${BOOK_CONTENT_FOLDER}/metadata.md`;
@@ -28,8 +24,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 			name: "Compile to DOCX",
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
-				const isMarkdown = activeFile?.extension === "md";
-				if (!isMarkdown) {
+				if (activeFile?.extension !== "md") {
 					return false;
 				}
 				if (!checking) {
@@ -47,6 +42,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 				(this.app as unknown as { setting: { open: () => void; openTabById: (id: string) => void } }).setting.openTabById(this.manifest.id);
 			},
 		});
+
 		this.addCommand({
 			id: "create-gamebook-support-files",
 			name: "Create support files",
@@ -54,6 +50,14 @@ export default class GamebookCompilerPlugin extends Plugin {
 				void this.createSupportFiles();
 			},
 		});
+	}
+
+	async loadSettings(): Promise<void> {
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<GamebookSettings>);
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.saveData(this.settings);
 	}
 
 	private async compileCurrentNoteToDocx(): Promise<void> {
@@ -83,30 +87,37 @@ export default class GamebookCompilerPlugin extends Plugin {
 			}
 
 			const support = await this.loadSupportContent();
-			const outputDocx = await renderDocxDocumentWithFrontMatter(support.metadata, support.rulesMarkdown, support.backCoverMarkdown, scenes, async (sourcePath, linkPath, widthHint) => {
-				const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
-				if (!(dest instanceof TFile)) {
-					return null;
-				}
-				const ext = dest.extension.toLowerCase();
-				const typeByExt: Record<string, "png" | "jpg" | "gif" | "bmp"> = {
-					png: "png",
-					jpg: "jpg",
-					jpeg: "jpg",
-					gif: "gif",
-					bmp: "bmp",
-				};
-				const imageType = typeByExt[ext];
-				if (!imageType) {
-					return null;
-				}
-				const data = await this.app.vault.adapter.readBinary(dest.path);
-				return { data: new Uint8Array(data), widthHint, type: imageType };
-			});
+			const outputDocx = await renderDocxDocumentWithFrontMatter(
+				support.metadata,
+				support.rulesMarkdown,
+				support.backCoverMarkdown,
+				scenes,
+				async (sourcePath, linkPath, widthHint) => {
+					const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
+					if (!(dest instanceof TFile)) {
+						return null;
+					}
+					const typeByExt: Record<string, "png" | "jpg" | "gif" | "bmp"> = {
+						png: "png",
+						jpg: "jpg",
+						jpeg: "jpg",
+						gif: "gif",
+						bmp: "bmp",
+					};
+					const imageType = typeByExt[dest.extension.toLowerCase()];
+					if (!imageType) {
+						return null;
+					}
+					const data = await this.app.vault.adapter.readBinary(dest.path);
+					return { data: new Uint8Array(data), widthHint, type: imageType };
+				},
+			);
+
 			await this.ensureFolder(this.settings.outputFolder);
 			const preferredPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
 			const outputPath = this.getAvailableFilePath(preferredPath);
 			await this.app.vault.createBinary(outputPath, outputDocx);
+
 			await this.updateDocxIndex();
 			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
 			await this.writeWarningsReport(uniqueWarnings);
@@ -114,105 +125,15 @@ export default class GamebookCompilerPlugin extends Plugin {
 			const warningCount = uniqueWarnings.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
 			new Notice(`Gamebook DOCX compiled: ${outputPath}${detail}`);
-			const outputFileName = this.getFileName(outputPath);
 
 			if (this.settings.openAfterCompile && this.settings.openTarget === "file") {
-				this.openFileInSystemViewer(this.settings.outputFolder, outputFileName);
+				this.openFileInSystemViewer(this.settings.outputFolder, this.getFileName(outputPath));
 			} else if (this.settings.openAfterCompile && this.settings.openTarget === "folder") {
 				this.revealFolderInSystemExplorer(this.settings.outputFolder);
 			}
 		} catch (error) {
 			console.error("Gamebook DOCX compilation failed", error);
 			new Notice("Gamebook DOCX compilation failed. See console for details.");
-		}
-	}
-
-	async loadSettings(): Promise<void> {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<GamebookSettings>);
-	}
-
-	async saveSettings(): Promise<void> {
-		await this.saveData(this.settings);
-	}
-
-	private async compileCurrentNote(): Promise<void> {
-		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-		const startFile = view?.file;
-		if (!startFile) {
-			new Notice("Open a markdown note first.");
-			return;
-		}
-
-		try {
-			const graph = collectGraph(this.app, startFile);
-			const numbering = assignNumbers(graph.scenes, startFile.path, this.settings.seed);
-			const support = await this.loadSupportContent();
-			const sections: string[] = [];
-
-			for (const sceneFile of numbering.orderedScenes) {
-				const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
-				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
-				const typographicMarkdown = applyCzechNonBreakingSpaces(replaced.markdown);
-				const rendered = await renderMarkdown(typographicMarkdown);
-				sections.push(
-					`<section class="scene"><h2>${numbering.sceneNumberByPath.get(sceneFile.path)}</h2><div class="scene-content">${rendered}</div></section>`,
-				);
-			}
-
-			const outputHtml = renderHtmlDocument({
-				title: support.metadata.title,
-				subtitle: support.metadata.subtitle,
-				author: support.metadata.author,
-				css: DEFAULT_GAMEBOOK_THEME,
-				rulesHtml: support.rulesHtml,
-				scenesHtml: sections.join("\n"),
-			});
-
-			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.html`);
-			await this.ensureFolder(this.settings.outputFolder);
-			await this.upsertVaultFile(outputPath, outputHtml);
-			let pdfGenerated = false;
-			let pdfWarning = "";
-			const scenePdfData: { number: number; contentMarkdown: string }[] = [];
-			if (this.settings.generatePdf) {
-				try {
-					for (const sceneFile of numbering.orderedScenes) {
-						const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
-						const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
-						const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
-						if (sceneNumber !== undefined) {
-							scenePdfData.push({
-								number: sceneNumber,
-								contentMarkdown: applyCzechNonBreakingSpaces(replaced.markdown),
-							});
-						}
-					}
-					const pdfPath = normalizePath(`${this.settings.outputFolder}/gamebook.pdf`);
-					const pdfData = await renderPdfDocumentWithFrontMatter(support.metadata, support.rulesMarkdown, scenePdfData);
-					await this.upsertBinaryVaultFile(pdfPath, pdfData);
-					pdfGenerated = true;
-				} catch (pdfError) {
-					console.warn("Gamebook PDF generation skipped", pdfError);
-					pdfWarning = " (PDF unavailable in this environment)";
-				}
-			}
-			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
-			await this.writeWarningsReport(uniqueWarnings);
-
-			const warningCount = uniqueWarnings.length;
-			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
-			const pdfDetail = pdfGenerated ? " + PDF" : "";
-			new Notice(`Gamebook compiled: ${outputPath}${pdfDetail}${detail}${pdfWarning}`);
-			if (this.settings.openAfterCompile) {
-				if (this.settings.openTarget === "folder") {
-					this.revealFolderInSystemExplorer(this.settings.outputFolder);
-				} else {
-					this.openFileInSystemViewer(this.settings.outputFolder, "gamebook.pdf");
-				}
-			}
-		} catch (error) {
-			console.error("Gamebook compilation failed", error);
-			new Notice("Gamebook compilation failed. See console for details.");
 		}
 	}
 
@@ -224,11 +145,11 @@ export default class GamebookCompilerPlugin extends Plugin {
 		);
 		await this.createVaultFileIfMissing(
 			RULES_PATH,
-			["# Pravidla", "", "Sem napiš pravidla hry. Tento obsah se vloží za titulní stránku.", ""].join("\n"),
+			["# Pravidla", "", "Sem napis pravidla hry. Tento obsah se vlozi za titulni stranku.", ""].join("\n"),
 		);
 		await this.createVaultFileIfMissing(
 			BACK_COVER_PATH,
-			["# Zadní strana", "", "Krátký popis knihy pro budoucí použití (např. zadní strana zinu).", ""].join("\n"),
+			["# Zadni strana", "", "Kratky popis knihy pro budouci pouziti (napr. zadni strana zinu).", ""].join("\n"),
 		);
 		new Notice(`Created: ${METADATA_PATH}, ${RULES_PATH}, ${BACK_COVER_PATH}`);
 	}
@@ -236,15 +157,16 @@ export default class GamebookCompilerPlugin extends Plugin {
 	private async loadSupportContent(): Promise<{
 		metadata: { title: string; author: string; subtitle?: string };
 		rulesMarkdown: string;
-		rulesHtml: string;
 		backCoverMarkdown: string;
 	}> {
 		const metadataMarkdown = await this.readOptionalFile(METADATA_PATH);
 		const rulesMarkdown = await this.readOptionalFile(RULES_PATH);
 		const backCoverMarkdown = await this.readOptionalFile(BACK_COVER_PATH);
-		const metadata = this.parseMetadata(metadataMarkdown);
-		const rulesHtml = rulesMarkdown.trim().length > 0 ? await renderMarkdown(applyCzechNonBreakingSpaces(rulesMarkdown)) : "";
-		return { metadata, rulesMarkdown: applyCzechNonBreakingSpaces(rulesMarkdown), rulesHtml, backCoverMarkdown };
+		return {
+			metadata: this.parseMetadata(metadataMarkdown),
+			rulesMarkdown: applyCzechNonBreakingSpaces(rulesMarkdown),
+			backCoverMarkdown,
+		};
 	}
 
 	private parseMetadata(markdown: string): { title: string; author: string; subtitle?: string } {
@@ -255,14 +177,10 @@ export default class GamebookCompilerPlugin extends Plugin {
 		const values: Record<string, string> = {};
 		for (const line of markdown.split(/\r?\n/)) {
 			const m = line.match(/^\s*([a-zA-Z]+)\s*:\s*(.*?)\s*$/);
-			if (!m) {
+			if (!m?.[1]) {
 				continue;
 			}
-			const key = m[1];
-			if (!key) {
-				continue;
-			}
-			values[key.toLowerCase()] = m[2] ?? "";
+			values[m[1].toLowerCase()] = m[2] ?? "";
 		}
 		return {
 			title: values.title?.trim() || fallback.title,
@@ -284,7 +202,6 @@ export default class GamebookCompilerPlugin extends Plugin {
 		if (normalized === ".") {
 			return;
 		}
-
 		const parts = normalized.split("/").filter((part) => part.length > 0);
 		let cursor = "";
 		for (const part of parts) {
@@ -336,14 +253,12 @@ export default class GamebookCompilerPlugin extends Plugin {
 		if (!this.app.vault.getAbstractFileByPath(normalized)) {
 			return normalized;
 		}
-
 		const slash = normalized.lastIndexOf("/");
 		const folder = slash >= 0 ? normalized.slice(0, slash + 1) : "";
 		const fileName = slash >= 0 ? normalized.slice(slash + 1) : normalized;
 		const dot = fileName.lastIndexOf(".");
 		const base = dot > 0 ? fileName.slice(0, dot) : fileName;
 		const ext = dot > 0 ? fileName.slice(dot) : "";
-
 		let index = 2;
 		while (true) {
 			const candidate = `${folder}${base} (${index})${ext}`;
@@ -382,13 +297,12 @@ export default class GamebookCompilerPlugin extends Plugin {
 			for (const file of docxFiles) {
 				const modified = new Date(file.stat.mtime).toLocaleString();
 				const sizeKb = (file.stat.size / 1024).toFixed(1);
-				lines.push(`- \`${this.getFileName(file.path)}\` — ${sizeKb} KB — ${modified}`);
+				lines.push(`- \`${this.getFileName(file.path)}\` - ${sizeKb} KB - ${modified}`);
 			}
 			lines.push("");
 		}
 
-		const indexPath = normalizePath(`${this.settings.outputFolder}/index.md`);
-		await this.upsertVaultFile(indexPath, lines.join("\n"));
+		await this.upsertVaultFile(normalizePath(`${this.settings.outputFolder}/index.md`), lines.join("\n"));
 	}
 
 	private getOutputFolderFileUri(): string | null {
@@ -399,23 +313,8 @@ export default class GamebookCompilerPlugin extends Plugin {
 		const basePath = adapter.getBasePath().replace(/\\/g, "/");
 		const folder = normalizePath(this.settings.outputFolder);
 		const absolute = `${basePath}/${folder}`;
-		const encoded = absolute
-			.split("/")
-			.map((segment) => encodeURIComponent(segment))
-			.join("/");
+		const encoded = absolute.split("/").map((segment) => encodeURIComponent(segment)).join("/");
 		return `file:///${encoded}`;
-	}
-
-	private async upsertBinaryVaultFile(path: string, content: Uint8Array): Promise<void> {
-		const existing = this.app.vault.getAbstractFileByPath(path);
-		if (existing instanceof TFile) {
-			await this.app.vault.adapter.writeBinary(path, content);
-			return;
-		}
-		if (existing instanceof TFolder) {
-			await this.app.vault.delete(existing, true);
-		}
-		await this.app.vault.createBinary(path, content);
 	}
 
 	private deduplicateMissingLinks(links: MissingLink[]): MissingLink[] {
@@ -460,8 +359,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		}
 		const basePath = adapter.getBasePath();
 		const folder = normalizePath(vaultRelativeFolder);
-		const folderPath = `${basePath}/${folder}/gamebook.html`;
-		electron.shell.showItemInFolder(folderPath);
+		electron.shell.showItemInFolder(`${basePath}/${folder}/index.md`);
 	}
 
 	private openFileInSystemViewer(vaultRelativeFolder: string, filename: string): void {
@@ -476,7 +374,6 @@ export default class GamebookCompilerPlugin extends Plugin {
 		}
 		const basePath = adapter.getBasePath();
 		const folder = normalizePath(vaultRelativeFolder);
-		const filePath = `${basePath}/${folder}/${filename}`;
-		void electron.shell.openPath(filePath);
+		void electron.shell.openPath(`${basePath}/${folder}/${filename}`);
 	}
 }
