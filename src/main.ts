@@ -24,23 +24,8 @@ export default class GamebookCompilerPlugin extends Plugin {
 		this.addSettingTab(new GamebookSettingTab(this.app, this));
 
 		this.addCommand({
-			id: "compile-to-pdf",
-			name: "Gamebook Compiler: Compile to PDF",
-			checkCallback: (checking: boolean) => {
-				const activeFile = this.app.workspace.getActiveFile();
-				const isMarkdown = activeFile?.extension === "md";
-				if (!isMarkdown) {
-					return false;
-				}
-				if (!checking) {
-					void this.compileCurrentNote();
-				}
-				return true;
-			},
-		});
-		this.addCommand({
 			id: "compile-to-docx",
-			name: "Gamebook Compiler: Compile to DOCX",
+			name: "Compile to DOCX",
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
 				const isMarkdown = activeFile?.extension === "md";
@@ -64,7 +49,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		});
 		this.addCommand({
 			id: "create-gamebook-support-files",
-			name: "Gamebook Compiler: Create metadata and rules files",
+			name: "Create support files",
 			callback: () => {
 				void this.createSupportFiles();
 			},
