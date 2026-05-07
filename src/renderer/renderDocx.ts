@@ -13,6 +13,9 @@ type BookMetadata = {
 const BODY_LINE_SPACING_TWIPS = 240;
 const SECTION_HEADER_BEFORE_TWIPS = 240;
 const SECTION_HEADER_AFTER_TWIPS = 60;
+const FRONT_TITLE_SIZE = 52;
+const FRONT_SUBTITLE_SIZE = 32;
+const FRONT_AUTHOR_SIZE = 22;
 
 type ResolvedImage = {
 	data: Uint8Array;
@@ -35,7 +38,7 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[], res
 export async function renderDocxDocumentWithFrontMatter(
 	metadata: BookMetadata,
 	rulesMarkdown: string,
-	_backCoverMarkdown: string,
+	backCoverMarkdown: string,
 	scenes: DocxScene[],
 	resolveImage: ResolveImageFn,
 ): Promise<Uint8Array> {
@@ -43,43 +46,40 @@ export async function renderDocxDocumentWithFrontMatter(
 
 	paragraphs.push(
 		new Paragraph({
-			text: metadata.title,
-			heading: HeadingLevel.TITLE,
-			alignment: AlignmentType.CENTER,
-			spacing: { after: 240 },
+			children: [new TextRun({ text: metadata.title, size: FRONT_TITLE_SIZE, bold: true })],
+			alignment: AlignmentType.RIGHT,
+			spacing: { before: 2400, after: 200 },
 		}),
 	);
 	if (metadata.subtitle) {
 		paragraphs.push(
 			new Paragraph({
-				text: metadata.subtitle,
-				alignment: AlignmentType.CENTER,
-				spacing: { after: 180 },
+				children: [new TextRun({ text: metadata.subtitle, size: FRONT_SUBTITLE_SIZE })],
+				alignment: AlignmentType.RIGHT,
+				spacing: { after: 140 },
 			}),
 		);
 	}
 	if (metadata.author) {
 		paragraphs.push(
 			new Paragraph({
-				text: metadata.author,
-				alignment: AlignmentType.CENTER,
-				spacing: { after: 260 },
+				children: [new TextRun({ text: metadata.author, size: FRONT_AUTHOR_SIZE })],
+				alignment: AlignmentType.RIGHT,
+				spacing: { after: 200 },
 			}),
 		);
 	}
+	paragraphs.push(new Paragraph({ pageBreakBefore: true }));
 
-	const rulesLines = normalizeMarkdown(rulesMarkdown);
+	const rulesLines = normalizeMarkdown(rulesMarkdown, { preserveHeadings: true });
 	const hasRules = rulesLines.some((line) => line.trim().length > 0);
 	if (hasRules) {
-		paragraphs.push(
-			new Paragraph({
-				text: "Pravidla",
-				heading: HeadingLevel.HEADING_2,
-				alignment: AlignmentType.CENTER,
-				spacing: { before: 200, after: 140 },
-			}),
-		);
 		for (const line of rulesLines) {
+			const heading = parseMarkdownHeading(line);
+			if (heading) {
+				paragraphs.push(new Paragraph({ text: heading.text, style: "FrontHeading" }));
+				continue;
+			}
 			if (!line.trim()) {
 				paragraphs.push(new Paragraph({ spacing: { after: 120 } }));
 				continue;
@@ -99,7 +99,7 @@ export async function renderDocxDocumentWithFrontMatter(
 			new Paragraph({
 				style: "SectionHeader",
 				text: String(scene.number),
-				pageBreakBefore: hasRules && sceneIndex === 0,
+				pageBreakBefore: sceneIndex === 0,
 			}),
 		);
 
@@ -145,6 +145,37 @@ export async function renderDocxDocumentWithFrontMatter(
 		}
 	}
 
+	const backCoverLines = normalizeMarkdown(backCoverMarkdown, { preserveHeadings: true });
+	const hasBackCover = backCoverLines.some((line) => line.trim().length > 0);
+	if (hasBackCover) {
+		paragraphs.push(new Paragraph({ pageBreakBefore: true }));
+		paragraphs.push(new Paragraph({ spacing: { before: 3200 } }));
+		for (const line of backCoverLines) {
+			const heading = parseMarkdownHeading(line);
+			if (heading) {
+				paragraphs.push(
+					new Paragraph({
+						text: heading.text,
+						style: "FrontHeading",
+						alignment: AlignmentType.CENTER,
+					}),
+				);
+				continue;
+			}
+			if (!line.trim()) {
+				paragraphs.push(new Paragraph({ spacing: { after: 120 } }));
+				continue;
+			}
+			paragraphs.push(
+				new Paragraph({
+					children: parseInlineBold(line),
+					alignment: AlignmentType.CENTER,
+					spacing: { after: 100 },
+				}),
+			);
+		}
+	}
+
 	const doc = new Document({
 		styles: {
 			default: {
@@ -167,6 +198,21 @@ export async function renderDocxDocumentWithFrontMatter(
 					paragraph: {
 						alignment: AlignmentType.CENTER,
 						spacing: { before: SECTION_HEADER_BEFORE_TWIPS, after: SECTION_HEADER_AFTER_TWIPS },
+					},
+				},
+				{
+					id: "FrontHeading",
+					name: "Front heading",
+					next: "Normal",
+					quickFormat: true,
+					run: {
+						bold: true,
+						size: 24,
+						color: "000000",
+					},
+					paragraph: {
+						alignment: AlignmentType.LEFT,
+						spacing: { before: 160, after: 100 },
 					},
 				},
 			],
@@ -216,6 +262,16 @@ function parseSingleEmbed(line: string): { linkPath: string; widthHint: number |
 	};
 }
 
+function parseMarkdownHeading(line: string): { level: number; text: string } | null {
+	const m = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+	if (!m) {
+		return null;
+	}
+	const hashes = m[1] ?? "";
+	const text = m[2] ?? "";
+	return { level: hashes.length, text };
+}
+
 async function getImageDimensions(data: Uint8Array): Promise<{ width: number; height: number }> {
 	const blob = new Blob([data]);
 	const imageUrl = URL.createObjectURL(blob);
@@ -236,10 +292,11 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 	});
 }
 
-function normalizeMarkdown(markdown: string): string[] {
+function normalizeMarkdown(markdown: string, options?: { preserveHeadings?: boolean }): string[] {
+	const preserveHeadings = options?.preserveHeadings ?? false;
 	return markdown
 		.replace(/\r/g, "")
-		.replace(/^#{1,6}\s*/gm, "")
+		.replace(/^#{1,6}\s*/gm, preserveHeadings ? "$&" : "")
 		.replace(/^>\s?/gm, "")
 		.replace(/`([^`]+)`/g, "$1")
 		.replace(/~~([^~]+)~~/g, "$1")
