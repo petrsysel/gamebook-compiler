@@ -149,13 +149,13 @@ export default class GamebookCompilerPlugin extends Plugin {
 		);
 		await this.createVaultFileIfMissing(
 			RULES_PATH,
-			["# Pravidla", "", "Sem napis pravidla hry. Tento obsah se vlozi za titulni stranku.", ""].join("\n"),
+			["Write your game rules here. This content is inserted after the title page.", ""].join("\n"),
 			created,
 			skipped,
 		);
 		await this.createVaultFileIfMissing(
 			BACK_COVER_PATH,
-			["# Zadni strana", "", "Kratky popis knihy pro budouci pouziti (napr. zadni strana zinu).", ""].join("\n"),
+			["Write a short back-cover blurb here.", ""].join("\n"),
 			created,
 			skipped,
 		);

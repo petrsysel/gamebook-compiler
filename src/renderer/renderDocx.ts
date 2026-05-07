@@ -16,6 +16,14 @@ const SECTION_HEADER_AFTER_TWIPS = 60;
 const FRONT_TITLE_SIZE = 52;
 const FRONT_SUBTITLE_SIZE = 32;
 const FRONT_AUTHOR_SIZE = 22;
+const USER_HEADING_SIZES: Record<number, number> = {
+	1: 32,
+	2: 28,
+	3: 24,
+	4: 22,
+	5: 20,
+	6: 18,
+};
 
 type ResolvedImage = {
 	data: Uint8Array;
@@ -77,7 +85,7 @@ export async function renderDocxDocumentWithFrontMatter(
 		for (const line of rulesLines) {
 			const heading = parseMarkdownHeading(line);
 			if (heading) {
-				paragraphs.push(new Paragraph({ text: heading.text, style: "FrontHeading" }));
+				paragraphs.push(new Paragraph({ text: heading.text, style: getUserHeadingStyleId(heading.level) }));
 				continue;
 			}
 			if (!line.trim()) {
@@ -103,8 +111,13 @@ export async function renderDocxDocumentWithFrontMatter(
 			}),
 		);
 
-		const lines = normalizeMarkdown(scene.contentMarkdown);
+		const lines = normalizeMarkdown(scene.contentMarkdown, { preserveHeadings: true });
 		for (const line of lines) {
+			const heading = parseMarkdownHeading(line);
+			if (heading) {
+				paragraphs.push(new Paragraph({ text: heading.text, style: getUserHeadingStyleId(heading.level) }));
+				continue;
+			}
 			const embed = parseSingleEmbed(line);
 			if (embed) {
 				const resolved = await resolveImage(scene.sourcePath, embed.linkPath, embed.widthHint);
@@ -156,7 +169,7 @@ export async function renderDocxDocumentWithFrontMatter(
 				paragraphs.push(
 					new Paragraph({
 						text: heading.text,
-						style: "FrontHeading",
+						style: getUserHeadingStyleId(heading.level),
 						alignment: AlignmentType.CENTER,
 					}),
 				);
@@ -215,6 +228,7 @@ export async function renderDocxDocumentWithFrontMatter(
 						spacing: { before: 160, after: 100 },
 					},
 				},
+				...buildUserHeadingStyles(),
 			],
 		},
 		sections: [
@@ -272,6 +286,43 @@ function parseMarkdownHeading(line: string): { level: number; text: string } | n
 	return { level: hashes.length, text };
 }
 
+function buildUserHeadingStyles(): Array<{
+	id: string;
+	name: string;
+	next: string;
+	quickFormat: boolean;
+	run: { bold: boolean; size: number; color: string };
+	paragraph: { alignment: (typeof AlignmentType)[keyof typeof AlignmentType]; spacing: { before: number; after: number } };
+}> {
+	const styles = [];
+	for (let level = 1; level <= 6; level += 1) {
+		styles.push({
+			id: getUserHeadingStyleId(level),
+			name: `User heading ${level}`,
+			next: "Normal",
+			quickFormat: true,
+			run: {
+				bold: true,
+				size: USER_HEADING_SIZES[level] ?? 18,
+				color: "000000",
+			},
+			paragraph: {
+				alignment: AlignmentType.LEFT,
+				spacing: {
+					before: Math.max(100, 220 - level * 20),
+					after: Math.max(60, 120 - level * 10),
+				},
+			},
+		});
+	}
+	return styles;
+}
+
+function getUserHeadingStyleId(level: number): string {
+	const safe = Math.min(6, Math.max(1, level));
+	return `UserHeading${safe}`;
+}
+
 async function getImageDimensions(data: Uint8Array): Promise<{ width: number; height: number }> {
 	const blob = new Blob([data]);
 	const imageUrl = URL.createObjectURL(blob);
@@ -308,11 +359,12 @@ function parseInlineBold(line: string): TextRun[] {
 	const runs: TextRun[] = [];
 	let i = 0;
 	let bold = false;
+	let italics = false;
 	let acc = "";
 
 	const flush = (): void => {
 		if (acc.length > 0) {
-			runs.push(new TextRun({ text: acc, bold }));
+			runs.push(new TextRun({ text: acc, bold, italics }));
 			acc = "";
 		}
 	};
@@ -324,6 +376,12 @@ function parseInlineBold(line: string): TextRun[] {
 			flush();
 			bold = !bold;
 			i += 2;
+			continue;
+		}
+		if (c === "*" || c === "_") {
+			flush();
+			italics = !italics;
+			i += 1;
 			continue;
 		}
 		acc += c;
