@@ -1,14 +1,23 @@
-import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } from "docx";
+import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
 
 type DocxScene = {
 	number: number;
+	sourcePath: string;
 	contentMarkdown: string;
 };
 const BODY_LINE_SPACING_TWIPS = 240;
 const SECTION_HEADER_BEFORE_TWIPS = 240;
 const SECTION_HEADER_AFTER_TWIPS = 60;
 
-export async function renderDocxDocument(title: string, scenes: DocxScene[]): Promise<Uint8Array> {
+type ResolvedImage = {
+	data: Uint8Array;
+	widthHint: number | null;
+	type: "png" | "jpg" | "gif" | "bmp";
+};
+
+type ResolveImageFn = (sourcePath: string, linkPath: string, widthHint: number | null) => Promise<ResolvedImage | null>;
+
+export async function renderDocxDocument(title: string, scenes: DocxScene[], resolveImage: ResolveImageFn): Promise<Uint8Array> {
 	const paragraphs: Paragraph[] = [];
 
 	paragraphs.push(
@@ -30,6 +39,31 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[]): Pr
 
 		const lines = normalizeMarkdown(scene.contentMarkdown);
 		for (const line of lines) {
+			const embed = parseSingleEmbed(line);
+			if (embed) {
+				const resolved = await resolveImage(scene.sourcePath, embed.linkPath, embed.widthHint);
+				if (resolved) {
+					const dimensions = await getImageDimensions(resolved.data);
+					const width = Math.max(60, resolved.widthHint ?? dimensions.width);
+					const ratio = dimensions.width > 0 ? dimensions.height / dimensions.width : 1;
+					const height = Math.max(40, Math.round(width * ratio));
+					paragraphs.push(
+						new Paragraph({
+							alignment: AlignmentType.CENTER,
+							children: [
+								new ImageRun({
+									data: resolved.data,
+									type: resolved.type,
+									transformation: { width, height },
+								}),
+							],
+							spacing: { after: 120 },
+						}),
+					);
+					continue;
+				}
+			}
+
 			if (!line.trim()) {
 				paragraphs.push(new Paragraph({ spacing: { after: 120 } }));
 				continue;
@@ -93,6 +127,47 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[]): Pr
 	});
 
 	return await Packer.toBuffer(doc);
+}
+
+function parseSingleEmbed(line: string): { linkPath: string; widthHint: number | null } | null {
+	const match = line.trim().match(/^!\[\[([^\]]+)\]\]$/);
+	if (!match) {
+		return null;
+	}
+	const inner = match[1];
+	if (!inner) {
+		return null;
+	}
+	const [pathPart = "", widthPart = ""] = inner.split("|");
+	const linkPath = pathPart.trim();
+	if (!linkPath) {
+		return null;
+	}
+	const numericWidth = Number.parseInt(widthPart.trim(), 10);
+	return {
+		linkPath,
+		widthHint: Number.isFinite(numericWidth) ? numericWidth : null,
+	};
+}
+
+async function getImageDimensions(data: Uint8Array): Promise<{ width: number; height: number }> {
+	const blob = new Blob([data]);
+	const imageUrl = URL.createObjectURL(blob);
+	try {
+		const image = await loadImage(imageUrl);
+		return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height };
+	} finally {
+		URL.revokeObjectURL(imageUrl);
+	}
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		image.onload = () => resolve(image);
+		image.onerror = () => reject(new Error(`Unable to decode image: ${src}`));
+		image.src = src;
+	});
 }
 
 function normalizeMarkdown(markdown: string): string[] {

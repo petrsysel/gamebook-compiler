@@ -68,18 +68,37 @@ export default class GamebookCompilerPlugin extends Plugin {
 		try {
 			const graph = collectGraph(this.app, startFile);
 			const numbering = assignNumbers(graph.scenes, startFile.path, this.settings.seed);
-			const scenes: { number: number; contentMarkdown: string }[] = [];
+			const scenes: { number: number; sourcePath: string; contentMarkdown: string }[] = [];
 
 			for (const sceneFile of numbering.orderedScenes) {
 				const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
 				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
 				const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
 				if (sceneNumber !== undefined) {
-					scenes.push({ number: sceneNumber, contentMarkdown: replaced.markdown });
+					scenes.push({ number: sceneNumber, sourcePath: sceneFile.path, contentMarkdown: replaced.markdown });
 				}
 			}
 
-			const outputDocx = await renderDocxDocument(this.settings.title, scenes);
+			const outputDocx = await renderDocxDocument(this.settings.title, scenes, async (sourcePath, linkPath, widthHint) => {
+				const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
+				if (!(dest instanceof TFile)) {
+					return null;
+				}
+				const ext = dest.extension.toLowerCase();
+				const typeByExt: Record<string, "png" | "jpg" | "gif" | "bmp"> = {
+					png: "png",
+					jpg: "jpg",
+					jpeg: "jpg",
+					gif: "gif",
+					bmp: "bmp",
+				};
+				const imageType = typeByExt[ext];
+				if (!imageType) {
+					return null;
+				}
+				const data = await this.app.vault.adapter.readBinary(dest.path);
+				return { data: new Uint8Array(data), widthHint, type: imageType };
+			});
 			await this.ensureFolder(this.settings.outputFolder);
 			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
 			await this.upsertBinaryVaultFile(outputPath, outputDocx);
