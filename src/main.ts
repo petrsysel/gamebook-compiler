@@ -2,6 +2,7 @@ import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, TFolder, normal
 import { assignNumbers } from "./compiler/assignNumbers";
 import { collectGraph } from "./compiler/collectGraph";
 import { replaceLinks } from "./compiler/replaceLinks";
+import { applyCzechNonBreakingSpaces } from "./compiler/typography";
 import { renderDocxDocument } from "./renderer/renderDocx";
 import { renderHtmlDocument } from "./renderer/renderHtml";
 import { renderMarkdown } from "./renderer/renderMarkdown";
@@ -76,7 +77,11 @@ export default class GamebookCompilerPlugin extends Plugin {
 				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
 				const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
 				if (sceneNumber !== undefined) {
-					scenes.push({ number: sceneNumber, sourcePath: sceneFile.path, contentMarkdown: replaced.markdown });
+					scenes.push({
+						number: sceneNumber,
+						sourcePath: sceneFile.path,
+						contentMarkdown: applyCzechNonBreakingSpaces(replaced.markdown),
+					});
 				}
 			}
 
@@ -145,7 +150,8 @@ export default class GamebookCompilerPlugin extends Plugin {
 			for (const sceneFile of numbering.orderedScenes) {
 				const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
 				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
-				const rendered = await renderMarkdown(replaced.markdown);
+				const typographicMarkdown = applyCzechNonBreakingSpaces(replaced.markdown);
+				const rendered = await renderMarkdown(typographicMarkdown);
 				sections.push(
 					`<section class="scene"><h2>${numbering.sceneNumberByPath.get(sceneFile.path)}</h2><div class="scene-content">${rendered}</div></section>`,
 				);
@@ -170,7 +176,10 @@ export default class GamebookCompilerPlugin extends Plugin {
 						const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
 						const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
 						if (sceneNumber !== undefined) {
-							scenePdfData.push({ number: sceneNumber, contentMarkdown: replaced.markdown });
+							scenePdfData.push({
+								number: sceneNumber,
+								contentMarkdown: applyCzechNonBreakingSpaces(replaced.markdown),
+							});
 						}
 					}
 					const pdfPath = normalizePath(`${this.settings.outputFolder}/gamebook.pdf`);
