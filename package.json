@@ -24,7 +24,9 @@
 		"jiti": "2.6.1"
 	},
 	"dependencies": {
+		"@pdf-lib/fontkit": "^1.1.1",
 		"obsidian": "latest",
+		"pdf-lib": "^1.17.1",
 		"remark-gfm": "^4.0.1",
 		"remark-html": "^16.0.1",
 		"remark-parse": "^11.0.0",

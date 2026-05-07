@@ -4,7 +4,7 @@ export const DEFAULT_GAMEBOOK_THEME = `@page {
 }
 
 body {
-  font-family: serif;
+  font-family: "Times New Roman", Times, serif;
   font-size: 11pt;
   line-height: 1.45;
   hyphens: auto;

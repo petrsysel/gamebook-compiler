@@ -1,9 +1,10 @@
-import { MarkdownView, Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
 import { assignNumbers } from "./compiler/assignNumbers";
 import { collectGraph } from "./compiler/collectGraph";
 import { replaceLinks } from "./compiler/replaceLinks";
 import { renderHtmlDocument } from "./renderer/renderHtml";
 import { renderMarkdown } from "./renderer/renderMarkdown";
+import { renderPdfDocument } from "./renderer/renderPdf";
 import { DEFAULT_SETTINGS, GamebookSettingTab, GamebookSettings } from "./settings";
 import { DEFAULT_GAMEBOOK_THEME } from "./styles/defaultTheme";
 
@@ -15,8 +16,8 @@ export default class GamebookCompilerPlugin extends Plugin {
 		this.addSettingTab(new GamebookSettingTab(this.app, this));
 
 		this.addCommand({
-			id: "compile-current-note-to-html",
-			name: "Gamebook Compiler: Compile current note to HTML",
+			id: "compile-to-pdf",
+			name: "Compile to PDF",
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
 				const isMarkdown = activeFile?.extension === "md";
@@ -27,6 +28,15 @@ export default class GamebookCompilerPlugin extends Plugin {
 					void this.compileCurrentNote();
 				}
 				return true;
+			},
+		});
+
+		this.addCommand({
+			id: "open-gamebook-compiler-settings",
+			name: "Open settings",
+			callback: () => {
+				(this.app as unknown as { setting: { open: () => void; openTabById: (id: string) => void } }).setting.open();
+				(this.app as unknown as { setting: { open: () => void; openTabById: (id: string) => void } }).setting.openTabById(this.manifest.id);
 			},
 		});
 	}
@@ -69,13 +79,40 @@ export default class GamebookCompilerPlugin extends Plugin {
 
 			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.html`);
 			await this.ensureFolder(this.settings.outputFolder);
-			const outputFile = await this.upsertVaultFile(outputPath, outputHtml);
+			await this.upsertVaultFile(outputPath, outputHtml);
+			let pdfGenerated = false;
+			let pdfWarning = "";
+			const scenePdfData: { number: number; contentMarkdown: string }[] = [];
+			if (this.settings.generatePdf) {
+				try {
+					for (const sceneFile of numbering.orderedScenes) {
+						const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
+						const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
+						const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
+						if (sceneNumber !== undefined) {
+							scenePdfData.push({ number: sceneNumber, contentMarkdown: replaced.markdown });
+						}
+					}
+					const pdfPath = normalizePath(`${this.settings.outputFolder}/gamebook.pdf`);
+					const pdfData = await renderPdfDocument(this.settings.title, scenePdfData);
+					await this.upsertBinaryVaultFile(pdfPath, pdfData);
+					pdfGenerated = true;
+				} catch (pdfError) {
+					console.warn("Gamebook PDF generation skipped", pdfError);
+					pdfWarning = " (PDF unavailable in this environment)";
+				}
+			}
 
 			const warningCount = graph.missingLinks.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
-			new Notice(`Gamebook compiled: ${outputPath}${detail}`);
+			const pdfDetail = pdfGenerated ? " + PDF" : "";
+			new Notice(`Gamebook compiled: ${outputPath}${pdfDetail}${detail}${pdfWarning}`);
 			if (this.settings.openAfterCompile) {
-				await this.app.workspace.getLeaf(true).openFile(outputFile);
+				if (this.settings.openTarget === "folder") {
+					this.revealFolderInSystemExplorer(this.settings.outputFolder);
+				} else {
+					this.openPdfInSystemViewer(this.settings.outputFolder);
+				}
 			}
 		} catch (error) {
 			console.error("Gamebook compilation failed", error);
@@ -121,5 +158,49 @@ export default class GamebookCompilerPlugin extends Plugin {
 			await this.app.vault.delete(existing, true);
 		}
 		return await this.app.vault.create(path, content);
+	}
+
+	private async upsertBinaryVaultFile(path: string, content: Uint8Array): Promise<void> {
+		const existing = this.app.vault.getAbstractFileByPath(path);
+		if (existing instanceof TFile) {
+			await this.app.vault.adapter.writeBinary(path, content);
+			return;
+		}
+		if (existing instanceof TFolder) {
+			await this.app.vault.delete(existing, true);
+		}
+		await this.app.vault.createBinary(path, content);
+	}
+
+	private revealFolderInSystemExplorer(vaultRelativeFolder: string): void {
+		const adapter = this.app.vault.adapter;
+		if (!(adapter instanceof FileSystemAdapter)) {
+			return;
+		}
+		const electronRequire = (window as unknown as { require?: (name: string) => unknown }).require;
+		const electron = electronRequire?.("electron") as { shell?: { showItemInFolder: (fullPath: string) => void } } | undefined;
+		if (!electron?.shell) {
+			return;
+		}
+		const basePath = adapter.getBasePath();
+		const folder = normalizePath(vaultRelativeFolder);
+		const folderPath = `${basePath}/${folder}/gamebook.html`;
+		electron.shell.showItemInFolder(folderPath);
+	}
+
+	private openPdfInSystemViewer(vaultRelativeFolder: string): void {
+		const adapter = this.app.vault.adapter;
+		if (!(adapter instanceof FileSystemAdapter)) {
+			return;
+		}
+		const electronRequire = (window as unknown as { require?: (name: string) => unknown }).require;
+		const electron = electronRequire?.("electron") as { shell?: { openPath: (fullPath: string) => Promise<string> } } | undefined;
+		if (!electron?.shell) {
+			return;
+		}
+		const basePath = adapter.getBasePath();
+		const folder = normalizePath(vaultRelativeFolder);
+		const pdfPath = `${basePath}/${folder}/gamebook.pdf`;
+		void electron.shell.openPath(pdfPath);
 	}
 }

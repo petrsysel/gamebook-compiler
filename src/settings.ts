@@ -6,13 +6,17 @@ export type GamebookSettings = {
 	outputFolder: string;
 	title: string;
 	openAfterCompile: boolean;
+	openTarget: "file" | "folder";
+	generatePdf: boolean;
 };
 
 export const DEFAULT_SETTINGS: GamebookSettings = {
 	seed: "default",
 	outputFolder: "gamebook-output",
 	title: "Gamebook",
-	openAfterCompile: true,
+	openAfterCompile: false,
+	openTarget: "folder",
+	generatePdf: true,
 };
 
 export class GamebookSettingTab extends PluginSettingTab {
@@ -68,10 +72,34 @@ export class GamebookSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Open output after compile")
-			.setDesc("Open the generated gamebook HTML file after a successful compile.")
+			.setDesc("Open output after a successful compile.")
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.openAfterCompile).onChange(async (value) => {
 					this.plugin.settings.openAfterCompile = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Open target")
+			.setDesc("Choose whether to open the output file or output folder after compile.")
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("file", "File")
+					.addOption("folder", "Folder")
+					.setValue(this.plugin.settings.openTarget)
+					.onChange(async (value: "file" | "folder") => {
+						this.plugin.settings.openTarget = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Generate PDF")
+			.setDesc("Generate gamebook.pdf together with gamebook.html.")
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.generatePdf).onChange(async (value) => {
+					this.plugin.settings.generatePdf = value;
 					await this.plugin.saveSettings();
 				}),
 			);
