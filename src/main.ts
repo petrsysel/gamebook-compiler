@@ -92,6 +92,11 @@ export default class GamebookCompilerPlugin extends Plugin {
 				support.rulesMarkdown,
 				support.backCoverMarkdown,
 				scenes,
+				{
+					includeTitlePage: this.settings.includeTitlePage,
+					includeRules: this.settings.includeRules,
+					includeBackCover: this.settings.includeBackCover,
+				},
 				async (sourcePath, linkPath, widthHint) => {
 					const dest = this.app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
 					if (!(dest instanceof TFile)) {

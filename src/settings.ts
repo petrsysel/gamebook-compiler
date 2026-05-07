@@ -5,6 +5,9 @@ export type GamebookSettings = {
 	seed: string;
 	outputFolder: string;
 	title: string;
+	includeTitlePage: boolean;
+	includeRules: boolean;
+	includeBackCover: boolean;
 	openAfterCompile: boolean;
 	openTarget: "file" | "folder";
 };
@@ -13,8 +16,11 @@ export const DEFAULT_SETTINGS: GamebookSettings = {
 	seed: "default",
 	outputFolder: "gamebook-output",
 	title: "Gamebook",
-	openAfterCompile: false,
-	openTarget: "folder",
+	includeTitlePage: true,
+	includeRules: true,
+	includeBackCover: true,
+	openAfterCompile: true,
+	openTarget: "file",
 };
 
 export class GamebookSettingTab extends PluginSettingTab {
@@ -90,6 +96,43 @@ export class GamebookSettingTab extends PluginSettingTab {
 						this.plugin.settings.openTarget = value;
 						await this.plugin.saveSettings();
 					}),
+			);
+
+
+		containerEl.createEl("h3", { text: "Front and back matter" });
+		containerEl.createEl("p", {
+			text: "Choose which support sections are included in the compiled document.",
+			cls: "setting-item-description",
+		});
+
+		new Setting(containerEl)
+			.setName("Include title page")
+			.setDesc("Compile a title page from metadata.")
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.includeTitlePage).onChange(async (value) => {
+					this.plugin.settings.includeTitlePage = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Include rules")
+			.setDesc("Compile content from gamebook/rules.md.")
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.includeRules).onChange(async (value) => {
+					this.plugin.settings.includeRules = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Include back cover")
+			.setDesc("Compile content from gamebook/back-cover.md.")
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.includeBackCover).onChange(async (value) => {
+					this.plugin.settings.includeBackCover = value;
+					await this.plugin.saveSettings();
+				}),
 			);
 
 	}

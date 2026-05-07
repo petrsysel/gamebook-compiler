@@ -32,6 +32,11 @@ type ResolvedImage = {
 };
 
 type ResolveImageFn = (sourcePath: string, linkPath: string, widthHint: number | null) => Promise<ResolvedImage | null>;
+type FrontMatterOptions = {
+	includeTitlePage: boolean;
+	includeRules: boolean;
+	includeBackCover: boolean;
+};
 
 export async function renderDocxDocument(title: string, scenes: DocxScene[], resolveImage: ResolveImageFn): Promise<Uint8Array> {
 	return renderDocxDocumentWithFrontMatter(
@@ -39,6 +44,7 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[], res
 		"",
 		"",
 		scenes,
+		{ includeTitlePage: true, includeRules: true, includeBackCover: true },
 		resolveImage,
 	);
 }
@@ -48,39 +54,44 @@ export async function renderDocxDocumentWithFrontMatter(
 	rulesMarkdown: string,
 	backCoverMarkdown: string,
 	scenes: DocxScene[],
+	options: FrontMatterOptions,
 	resolveImage: ResolveImageFn,
 ): Promise<Uint8Array> {
 	const paragraphs: Paragraph[] = [];
+	let hasFrontMatterContent = false;
 
-	paragraphs.push(
-		new Paragraph({
-			children: [new TextRun({ text: metadata.title, size: FRONT_TITLE_SIZE, bold: true })],
-			alignment: AlignmentType.RIGHT,
-			spacing: { before: 2400, after: 200 },
-		}),
-	);
-	if (metadata.subtitle) {
+	if (options.includeTitlePage) {
 		paragraphs.push(
 			new Paragraph({
-				children: [new TextRun({ text: metadata.subtitle, size: FRONT_SUBTITLE_SIZE })],
+				children: [new TextRun({ text: metadata.title, size: FRONT_TITLE_SIZE, bold: true })],
 				alignment: AlignmentType.RIGHT,
-				spacing: { after: 140 },
+				spacing: { before: 2400, after: 200 },
 			}),
 		);
+		if (metadata.subtitle) {
+			paragraphs.push(
+				new Paragraph({
+					children: [new TextRun({ text: metadata.subtitle, size: FRONT_SUBTITLE_SIZE })],
+					alignment: AlignmentType.RIGHT,
+					spacing: { after: 140 },
+				}),
+			);
+		}
+		if (metadata.author) {
+			paragraphs.push(
+				new Paragraph({
+					children: [new TextRun({ text: metadata.author, size: FRONT_AUTHOR_SIZE })],
+					alignment: AlignmentType.RIGHT,
+					spacing: { after: 200 },
+				}),
+			);
+		}
+		paragraphs.push(new Paragraph({ pageBreakBefore: true }));
+		hasFrontMatterContent = true;
 	}
-	if (metadata.author) {
-		paragraphs.push(
-			new Paragraph({
-				children: [new TextRun({ text: metadata.author, size: FRONT_AUTHOR_SIZE })],
-				alignment: AlignmentType.RIGHT,
-				spacing: { after: 200 },
-			}),
-		);
-	}
-	paragraphs.push(new Paragraph({ pageBreakBefore: true }));
 
-	const rulesLines = normalizeMarkdown(rulesMarkdown, { preserveHeadings: true });
-	const hasRules = rulesLines.some((line) => line.trim().length > 0);
+	const rulesLines = options.includeRules ? normalizeMarkdown(rulesMarkdown, { preserveHeadings: true }) : [];
+	const hasRules = options.includeRules && rulesLines.some((line) => line.trim().length > 0);
 	if (hasRules) {
 		for (const line of rulesLines) {
 			const heading = parseMarkdownHeading(line);
@@ -100,6 +111,7 @@ export async function renderDocxDocumentWithFrontMatter(
 				}),
 			);
 		}
+		hasFrontMatterContent = true;
 	}
 
 	for (const [sceneIndex, scene] of scenes.entries()) {
@@ -107,7 +119,7 @@ export async function renderDocxDocumentWithFrontMatter(
 			new Paragraph({
 				style: "SectionHeader",
 				text: String(scene.number),
-				pageBreakBefore: sceneIndex === 0,
+				pageBreakBefore: sceneIndex === 0 && hasFrontMatterContent,
 			}),
 		);
 
@@ -158,8 +170,8 @@ export async function renderDocxDocumentWithFrontMatter(
 		}
 	}
 
-	const backCoverLines = normalizeMarkdown(backCoverMarkdown, { preserveHeadings: true });
-	const hasBackCover = backCoverLines.some((line) => line.trim().length > 0);
+	const backCoverLines = options.includeBackCover ? normalizeMarkdown(backCoverMarkdown, { preserveHeadings: true }) : [];
+	const hasBackCover = options.includeBackCover && backCoverLines.some((line) => line.trim().length > 0);
 	if (hasBackCover) {
 		paragraphs.push(new Paragraph({ pageBreakBefore: true }));
 		paragraphs.push(new Paragraph({ spacing: { before: 3200 } }));
