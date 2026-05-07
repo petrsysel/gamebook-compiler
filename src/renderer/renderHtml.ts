@@ -1,6 +1,9 @@
 type RenderHtmlOptions = {
 	title: string;
+	subtitle?: string;
+	author?: string;
 	css: string;
+	rulesHtml?: string;
 	scenesHtml: string;
 };
 
@@ -18,6 +21,9 @@ ${options.css}
 <body>
   <main class="gamebook">
     <h1>${escapeHtml(options.title)}</h1>
+    ${options.subtitle ? `<p class="subtitle">${escapeHtml(options.subtitle)}</p>` : ""}
+    ${options.author ? `<p class="author">${escapeHtml(options.author)}</p>` : ""}
+    ${options.rulesHtml ? `<section class="rules"><h2>Pravidla</h2><div class="rules-content">${options.rulesHtml}</div></section>` : ""}
 ${options.scenesHtml}
   </main>
 </body>

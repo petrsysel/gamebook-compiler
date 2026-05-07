@@ -16,6 +16,11 @@ type PdfScene = {
 	number: number;
 	contentMarkdown: string;
 };
+type BookMetadata = {
+	title: string;
+	author: string;
+	subtitle?: string;
+};
 
 type TextSegment = {
 	text: string;
@@ -28,6 +33,14 @@ type LaidOutLine = {
 };
 
 export async function renderPdfDocument(title: string, scenes: PdfScene[]): Promise<Uint8Array> {
+	return renderPdfDocumentWithFrontMatter({ title, author: "" }, "", scenes);
+}
+
+export async function renderPdfDocumentWithFrontMatter(
+	metadata: BookMetadata,
+	rulesMarkdown: string,
+	scenes: PdfScene[],
+): Promise<Uint8Array> {
 	const pdfDoc = await PDFDocument.create();
 	const { regular, bold } = await embedUnicodeSerifFonts(pdfDoc);
 
@@ -82,8 +95,32 @@ export async function renderPdfDocument(title: string, scenes: PdfScene[]): Prom
 		cursorY -= LINE_HEIGHT;
 	};
 
-	drawCentered(title, 16);
+	drawCentered(metadata.title, 16);
+	if (metadata.subtitle) {
+		drawCentered(metadata.subtitle, 12);
+	}
+	if (metadata.author) {
+		drawCentered(metadata.author, 11);
+	}
 	cursorY -= 4;
+	const ruleParagraphs = normalizeMarkdown(rulesMarkdown);
+	const hasRules = ruleParagraphs.some((p) => p.trim().length > 0);
+	if (hasRules) {
+		drawCentered("Pravidla", 12);
+		for (const paragraph of ruleParagraphs) {
+			if (paragraph.trim().length === 0) {
+				cursorY -= LINE_HEIGHT * 0.4;
+				continue;
+			}
+			const segments = parseInlineMarkdown(paragraph);
+			const lines = layoutParagraph(segments, maxWidth, regular, bold, FONT_SIZE);
+			for (const line of lines) {
+				drawRichLine(line, !line.isLast);
+			}
+		}
+		page = pdfDoc.addPage([A5_WIDTH, A5_HEIGHT]);
+		cursorY = A5_HEIGHT - MARGIN_TOP;
+	}
 
 	for (const scene of scenes) {
 		drawCentered(String(scene.number), SCENE_NUMBER_SIZE);

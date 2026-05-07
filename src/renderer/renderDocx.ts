@@ -5,6 +5,11 @@ type DocxScene = {
 	sourcePath: string;
 	contentMarkdown: string;
 };
+type BookMetadata = {
+	title: string;
+	author: string;
+	subtitle?: string;
+};
 const BODY_LINE_SPACING_TWIPS = 240;
 const SECTION_HEADER_BEFORE_TWIPS = 240;
 const SECTION_HEADER_AFTER_TWIPS = 60;
@@ -18,22 +23,83 @@ type ResolvedImage = {
 type ResolveImageFn = (sourcePath: string, linkPath: string, widthHint: number | null) => Promise<ResolvedImage | null>;
 
 export async function renderDocxDocument(title: string, scenes: DocxScene[], resolveImage: ResolveImageFn): Promise<Uint8Array> {
+	return renderDocxDocumentWithFrontMatter(
+		{ title, author: "" },
+		"",
+		"",
+		scenes,
+		resolveImage,
+	);
+}
+
+export async function renderDocxDocumentWithFrontMatter(
+	metadata: BookMetadata,
+	rulesMarkdown: string,
+	_backCoverMarkdown: string,
+	scenes: DocxScene[],
+	resolveImage: ResolveImageFn,
+): Promise<Uint8Array> {
 	const paragraphs: Paragraph[] = [];
 
 	paragraphs.push(
 		new Paragraph({
-			text: title,
+			text: metadata.title,
 			heading: HeadingLevel.TITLE,
 			alignment: AlignmentType.CENTER,
 			spacing: { after: 240 },
 		}),
 	);
+	if (metadata.subtitle) {
+		paragraphs.push(
+			new Paragraph({
+				text: metadata.subtitle,
+				alignment: AlignmentType.CENTER,
+				spacing: { after: 180 },
+			}),
+		);
+	}
+	if (metadata.author) {
+		paragraphs.push(
+			new Paragraph({
+				text: metadata.author,
+				alignment: AlignmentType.CENTER,
+				spacing: { after: 260 },
+			}),
+		);
+	}
 
-	for (const scene of scenes) {
+	const rulesLines = normalizeMarkdown(rulesMarkdown);
+	const hasRules = rulesLines.some((line) => line.trim().length > 0);
+	if (hasRules) {
+		paragraphs.push(
+			new Paragraph({
+				text: "Pravidla",
+				heading: HeadingLevel.HEADING_2,
+				alignment: AlignmentType.CENTER,
+				spacing: { before: 200, after: 140 },
+			}),
+		);
+		for (const line of rulesLines) {
+			if (!line.trim()) {
+				paragraphs.push(new Paragraph({ spacing: { after: 120 } }));
+				continue;
+			}
+			paragraphs.push(
+				new Paragraph({
+					children: parseInlineBold(line),
+					alignment: AlignmentType.JUSTIFIED,
+					spacing: { after: 100 },
+				}),
+			);
+		}
+	}
+
+	for (const [sceneIndex, scene] of scenes.entries()) {
 		paragraphs.push(
 			new Paragraph({
 				style: "SectionHeader",
 				text: String(scene.number),
+				pageBreakBefore: hasRules && sceneIndex === 0,
 			}),
 		);
 
