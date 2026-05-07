@@ -8,6 +8,7 @@ import { renderMarkdown } from "./renderer/renderMarkdown";
 import { renderPdfDocument } from "./renderer/renderPdf";
 import { DEFAULT_SETTINGS, GamebookSettingTab, GamebookSettings } from "./settings";
 import { DEFAULT_GAMEBOOK_THEME } from "./styles/defaultTheme";
+import { MissingLink } from "./compiler/types";
 
 export default class GamebookCompilerPlugin extends Plugin {
 	settings: GamebookSettings;
@@ -102,8 +103,10 @@ export default class GamebookCompilerPlugin extends Plugin {
 			await this.ensureFolder(this.settings.outputFolder);
 			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
 			await this.upsertBinaryVaultFile(outputPath, outputDocx);
+			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
+			await this.writeWarningsReport(uniqueWarnings);
 
-			const warningCount = graph.missingLinks.length;
+			const warningCount = uniqueWarnings.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
 			new Notice(`Gamebook DOCX compiled: ${outputPath}${detail}`);
 
@@ -179,8 +182,10 @@ export default class GamebookCompilerPlugin extends Plugin {
 					pdfWarning = " (PDF unavailable in this environment)";
 				}
 			}
+			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
+			await this.writeWarningsReport(uniqueWarnings);
 
-			const warningCount = graph.missingLinks.length;
+			const warningCount = uniqueWarnings.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
 			const pdfDetail = pdfGenerated ? " + PDF" : "";
 			new Notice(`Gamebook compiled: ${outputPath}${pdfDetail}${detail}${pdfWarning}`);
@@ -247,6 +252,36 @@ export default class GamebookCompilerPlugin extends Plugin {
 			await this.app.vault.delete(existing, true);
 		}
 		await this.app.vault.createBinary(path, content);
+	}
+
+	private deduplicateMissingLinks(links: MissingLink[]): MissingLink[] {
+		const seen = new Set<string>();
+		const unique: MissingLink[] = [];
+		for (const link of links) {
+			const key = `${link.sourcePath}::${link.linkText}`;
+			if (seen.has(key)) {
+				continue;
+			}
+			seen.add(key);
+			unique.push(link);
+		}
+		return unique;
+	}
+
+	private async writeWarningsReport(warnings: MissingLink[]): Promise<void> {
+		const reportPath = normalizePath(`${this.settings.outputFolder}/warnings.md`);
+		if (warnings.length === 0) {
+			await this.upsertVaultFile(reportPath, "# Gamebook Compiler warnings\n\nNo warning links.\n");
+			return;
+		}
+		const lines = [
+			"# Gamebook Compiler warnings",
+			`Count: **${warnings.length}**`,
+			"",
+			...warnings.map((w, index) => `## ${index + 1}. ${w.sourcePath}\n- Link: \`${w.linkText}\``),
+			"",
+		];
+		await this.upsertVaultFile(reportPath, lines.join("\n"));
 	}
 
 	private revealFolderInSystemExplorer(vaultRelativeFolder: string): void {

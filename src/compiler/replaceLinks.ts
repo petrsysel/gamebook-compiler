@@ -6,6 +6,7 @@ type ReplaceResult = {
 };
 
 const WIKILINK_RE = /(!)?\[\[([^\]]+)\]\]/g;
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg"]);
 
 export function replaceLinks(
 	markdown: string,
@@ -17,6 +18,9 @@ export function replaceLinks(
 	const replaced = markdown.replace(WIKILINK_RE, (fullMatch, embedPrefix: string | undefined, inner: string) => {
 		const [rawLink = ""] = inner.split("|");
 		const linkPath = rawLink.trim();
+		if (embedPrefix && isImageLinkPath(linkPath)) {
+			return fullMatch;
+		}
 		const destination = app.metadataCache.getFirstLinkpathDest(linkPath, sourcePath);
 		if (!destination || destination.extension !== "md") {
 			missingLinks.push({ sourcePath, linkText: fullMatch });
@@ -36,4 +40,14 @@ export function replaceLinks(
 	});
 
 	return { markdown: replaced };
+}
+
+function isImageLinkPath(linkPath: string): boolean {
+	const normalized = linkPath.toLowerCase();
+	const dot = normalized.lastIndexOf(".");
+	if (dot < 0 || dot === normalized.length - 1) {
+		return false;
+	}
+	const ext = normalized.slice(dot + 1);
+	return IMAGE_EXTENSIONS.has(ext);
 }
