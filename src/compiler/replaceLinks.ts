@@ -32,7 +32,7 @@ export function replaceLinks(
 		if (embedPrefix) {
 			return fullMatch;
 		}
-		return String(sceneNumber);
+		return `**${sceneNumber}**`;
 	});
 
 	return { markdown: replaced };

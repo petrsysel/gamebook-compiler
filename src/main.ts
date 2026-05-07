@@ -2,6 +2,7 @@ import { FileSystemAdapter, MarkdownView, Notice, Plugin, TFile, TFolder, normal
 import { assignNumbers } from "./compiler/assignNumbers";
 import { collectGraph } from "./compiler/collectGraph";
 import { replaceLinks } from "./compiler/replaceLinks";
+import { renderDocxDocument } from "./renderer/renderDocx";
 import { renderHtmlDocument } from "./renderer/renderHtml";
 import { renderMarkdown } from "./renderer/renderMarkdown";
 import { renderPdfDocument } from "./renderer/renderPdf";
@@ -17,7 +18,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 
 		this.addCommand({
 			id: "compile-to-pdf",
-			name: "Compile to PDF",
+			name: "Gamebook Compiler: Compile to PDF",
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
 				const isMarkdown = activeFile?.extension === "md";
@@ -26,6 +27,21 @@ export default class GamebookCompilerPlugin extends Plugin {
 				}
 				if (!checking) {
 					void this.compileCurrentNote();
+				}
+				return true;
+			},
+		});
+		this.addCommand({
+			id: "compile-to-docx",
+			name: "Gamebook Compiler: Compile to DOCX",
+			checkCallback: (checking: boolean) => {
+				const activeFile = this.app.workspace.getActiveFile();
+				const isMarkdown = activeFile?.extension === "md";
+				if (!isMarkdown) {
+					return false;
+				}
+				if (!checking) {
+					void this.compileCurrentNoteToDocx();
 				}
 				return true;
 			},
@@ -39,6 +55,48 @@ export default class GamebookCompilerPlugin extends Plugin {
 				(this.app as unknown as { setting: { open: () => void; openTabById: (id: string) => void } }).setting.openTabById(this.manifest.id);
 			},
 		});
+	}
+
+	private async compileCurrentNoteToDocx(): Promise<void> {
+		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+		const startFile = view?.file;
+		if (!startFile) {
+			new Notice("Open a markdown note first.");
+			return;
+		}
+
+		try {
+			const graph = collectGraph(this.app, startFile);
+			const numbering = assignNumbers(graph.scenes, startFile.path, this.settings.seed);
+			const scenes: { number: number; contentMarkdown: string }[] = [];
+
+			for (const sceneFile of numbering.orderedScenes) {
+				const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
+				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
+				const sceneNumber = numbering.sceneNumberByPath.get(sceneFile.path);
+				if (sceneNumber !== undefined) {
+					scenes.push({ number: sceneNumber, contentMarkdown: replaced.markdown });
+				}
+			}
+
+			const outputDocx = await renderDocxDocument(this.settings.title, scenes);
+			await this.ensureFolder(this.settings.outputFolder);
+			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
+			await this.upsertBinaryVaultFile(outputPath, outputDocx);
+
+			const warningCount = graph.missingLinks.length;
+			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
+			new Notice(`Gamebook DOCX compiled: ${outputPath}${detail}`);
+
+			if (this.settings.openAfterCompile && this.settings.openTarget === "file") {
+				this.openFileInSystemViewer(this.settings.outputFolder, "gamebook.docx");
+			} else if (this.settings.openAfterCompile && this.settings.openTarget === "folder") {
+				this.revealFolderInSystemExplorer(this.settings.outputFolder);
+			}
+		} catch (error) {
+			console.error("Gamebook DOCX compilation failed", error);
+			new Notice("Gamebook DOCX compilation failed. See console for details.");
+		}
 	}
 
 	async loadSettings(): Promise<void> {
@@ -111,7 +169,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 				if (this.settings.openTarget === "folder") {
 					this.revealFolderInSystemExplorer(this.settings.outputFolder);
 				} else {
-					this.openPdfInSystemViewer(this.settings.outputFolder);
+					this.openFileInSystemViewer(this.settings.outputFolder, "gamebook.pdf");
 				}
 			}
 		} catch (error) {
@@ -188,7 +246,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		electron.shell.showItemInFolder(folderPath);
 	}
 
-	private openPdfInSystemViewer(vaultRelativeFolder: string): void {
+	private openFileInSystemViewer(vaultRelativeFolder: string, filename: string): void {
 		const adapter = this.app.vault.adapter;
 		if (!(adapter instanceof FileSystemAdapter)) {
 			return;
@@ -200,7 +258,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		}
 		const basePath = adapter.getBasePath();
 		const folder = normalizePath(vaultRelativeFolder);
-		const pdfPath = `${basePath}/${folder}/gamebook.pdf`;
-		void electron.shell.openPath(pdfPath);
+		const filePath = `${basePath}/${folder}/${filename}`;
+		void electron.shell.openPath(filePath);
 	}
 }

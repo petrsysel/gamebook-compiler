@@ -10,67 +10,223 @@ const MARGIN_LEFT = 16 * MM_TO_PT;
 const MARGIN_RIGHT = 16 * MM_TO_PT;
 const FONT_SIZE = 11;
 const LINE_HEIGHT = 16;
+const SCENE_NUMBER_SIZE = 12;
 
 type PdfScene = {
 	number: number;
 	contentMarkdown: string;
 };
 
+type TextSegment = {
+	text: string;
+	bold: boolean;
+};
+
+type LaidOutLine = {
+	segments: TextSegment[];
+	isLast: boolean;
+};
+
 export async function renderPdfDocument(title: string, scenes: PdfScene[]): Promise<Uint8Array> {
 	const pdfDoc = await PDFDocument.create();
-	const { regular, bold: boldFont } = await embedUnicodeSerifFonts(pdfDoc);
+	const { regular, bold } = await embedUnicodeSerifFonts(pdfDoc);
 
 	let page = pdfDoc.addPage([A5_WIDTH, A5_HEIGHT]);
 	let cursorY = A5_HEIGHT - MARGIN_TOP;
 	const maxWidth = A5_WIDTH - MARGIN_LEFT - MARGIN_RIGHT;
 
-	const drawLine = (text: string, bold = false): void => {
+	const ensureLineSpace = (): void => {
 		if (cursorY < MARGIN_BOTTOM + LINE_HEIGHT) {
 			page = pdfDoc.addPage([A5_WIDTH, A5_HEIGHT]);
 			cursorY = A5_HEIGHT - MARGIN_TOP;
 		}
-		page.drawText(text, {
-			x: MARGIN_LEFT,
-			y: cursorY,
-			size: FONT_SIZE,
-			font: bold ? boldFont : regular,
-			maxWidth,
-			lineHeight: LINE_HEIGHT,
-		});
+	};
+
+	const drawCentered = (text: string, size: number): void => {
+		ensureLineSpace();
+		const width = bold.widthOfTextAtSize(text, size);
+		const x = Math.max(MARGIN_LEFT, (A5_WIDTH - width) / 2);
+		page.drawText(text, { x, y: cursorY, size, font: bold });
 		cursorY -= LINE_HEIGHT;
 	};
 
-	const drawCentered = (text: string, size = 16): void => {
-		if (cursorY < MARGIN_BOTTOM + LINE_HEIGHT * 2) {
-			page = pdfDoc.addPage([A5_WIDTH, A5_HEIGHT]);
-			cursorY = A5_HEIGHT - MARGIN_TOP;
-		}
-		const width = boldFont.widthOfTextAtSize(text, size);
-		const x = Math.max(MARGIN_LEFT, (A5_WIDTH - width) / 2);
-		page.drawText(text, { x, y: cursorY, size, font: boldFont });
-		cursorY -= LINE_HEIGHT * 2;
-	};
+	const drawRichLine = (line: LaidOutLine, justify: boolean): void => {
+		ensureLineSpace();
+		const baseWidth = measureSegments(line.segments, regular, bold, FONT_SIZE);
+		const gapCount = justify ? countLineGaps(line.segments) : 0;
+		const extraPerGap = justify && gapCount > 0 ? Math.max(0, (maxWidth - baseWidth) / gapCount) : 0;
 
-	drawCentered(title, 18);
-	drawLine("");
-
-	for (const scene of scenes) {
-		drawCentered(String(scene.number), 16);
-		const normalized = normalizeMarkdown(scene.contentMarkdown);
-		for (const paragraph of normalized) {
-			if (paragraph.length === 0) {
-				drawLine("");
+		let x = MARGIN_LEFT;
+		for (const segment of line.segments) {
+			if (!segment.text) {
 				continue;
 			}
-			const lines = wrapText(paragraph, regular, FONT_SIZE, maxWidth);
-			for (const line of lines) {
-				drawLine(line);
+			const parts = segment.text.split(/(\s+)/);
+			for (const part of parts) {
+				if (!part) {
+					continue;
+				}
+				const font = segment.bold ? bold : regular;
+				page.drawText(part, {
+					x,
+					y: cursorY,
+					size: FONT_SIZE,
+					font,
+				});
+				x += font.widthOfTextAtSize(part, FONT_SIZE);
+				if (extraPerGap > 0 && /^\s+$/.test(part)) {
+					x += extraPerGap;
+				}
 			}
 		}
-		drawLine("");
+		cursorY -= LINE_HEIGHT;
+	};
+
+	drawCentered(title, 16);
+	cursorY -= 4;
+
+	for (const scene of scenes) {
+		drawCentered(String(scene.number), SCENE_NUMBER_SIZE);
+		cursorY -= 2;
+
+		const paragraphs = normalizeMarkdown(scene.contentMarkdown);
+		for (const paragraph of paragraphs) {
+			if (paragraph.trim().length === 0) {
+				cursorY -= LINE_HEIGHT * 0.4;
+				continue;
+			}
+			const segments = parseInlineMarkdown(paragraph);
+			const lines = layoutParagraph(segments, maxWidth, regular, bold, FONT_SIZE);
+			for (const line of lines) {
+				drawRichLine(line, !line.isLast);
+			}
+		}
+		cursorY -= LINE_HEIGHT * 0.5;
 	}
 
 	return await pdfDoc.save();
+}
+
+function normalizeMarkdown(markdown: string): string[] {
+	return markdown
+		.replace(/\r/g, "")
+		.replace(/^#{1,6}\s*/gm, "")
+		.replace(/^>\s?/gm, "")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/~~([^~]+)~~/g, "$1")
+		.split("\n")
+		.map((line) => line.trimEnd());
+}
+
+function parseInlineMarkdown(line: string): TextSegment[] {
+	const segments: TextSegment[] = [];
+	let i = 0;
+	let bold = false;
+	let acc = "";
+
+	const flush = (): void => {
+		if (acc.length > 0) {
+			segments.push({ text: acc, bold });
+			acc = "";
+		}
+	};
+
+	while (i < line.length) {
+		const c = line[i];
+		const next = line[i + 1];
+		if ((c === "*" && next === "*") || (c === "_" && next === "_")) {
+			flush();
+			bold = !bold;
+			i += 2;
+			continue;
+		}
+		acc += c;
+		i += 1;
+	}
+	flush();
+	return segments;
+}
+
+function layoutParagraph(
+	segments: TextSegment[],
+	maxWidth: number,
+	regular: PDFFont,
+	bold: PDFFont,
+	size: number,
+): LaidOutLine[] {
+	const words = splitSegmentsIntoWords(segments);
+	const lines: TextSegment[][] = [];
+	let current: TextSegment[] = [];
+	let width = 0;
+
+	for (const word of words) {
+		const wordWidth = measureSegments([word], regular, bold, size);
+		if (current.length > 0 && width + wordWidth > maxWidth) {
+			lines.push(current);
+			current = [];
+			width = 0;
+		}
+		current.push(word);
+		width += wordWidth;
+	}
+
+	if (current.length > 0) {
+		lines.push(current);
+	}
+
+	return lines.map((lineSegments, index) => ({
+		segments: compactSegments(lineSegments),
+		isLast: index === lines.length - 1,
+	}));
+}
+
+function splitSegmentsIntoWords(segments: TextSegment[]): TextSegment[] {
+	const words: TextSegment[] = [];
+	for (const segment of segments) {
+		const parts = segment.text.split(/(\s+)/);
+		for (const part of parts) {
+			if (!part) {
+				continue;
+			}
+			words.push({ text: part, bold: segment.bold });
+		}
+	}
+	return words;
+}
+
+function countLineGaps(segments: TextSegment[]): number {
+	let gaps = 0;
+	for (const segment of segments) {
+		const parts = segment.text.split(/(\s+)/);
+		for (const part of parts) {
+			if (part && /^\s+$/.test(part)) {
+				gaps += 1;
+			}
+		}
+	}
+	return gaps;
+}
+
+function compactSegments(segments: TextSegment[]): TextSegment[] {
+	const out: TextSegment[] = [];
+	for (const seg of segments) {
+		const last = out[out.length - 1];
+		if (last && last.bold === seg.bold) {
+			last.text += seg.text;
+		} else {
+			out.push({ ...seg });
+		}
+	}
+	return out;
+}
+
+function measureSegments(segments: TextSegment[], regular: PDFFont, bold: PDFFont, size: number): number {
+	let total = 0;
+	for (const segment of segments) {
+		const font = segment.bold ? bold : regular;
+		total += font.widthOfTextAtSize(segment.text, size);
+	}
+	return total;
 }
 
 type FontPair = {
@@ -119,44 +275,4 @@ function getNodeRequire(): (name: string) => unknown {
 		throw new Error("Node require is unavailable in this Obsidian environment.");
 	}
 	return maybeRequire;
-}
-
-function normalizeMarkdown(markdown: string): string[] {
-	return markdown
-		.replace(/\r/g, "")
-		.replace(/^#{1,6}\s*/gm, "")
-		.replace(/^>\s?/gm, "")
-		.replace(/[*_~`]/g, "")
-		.split("\n")
-		.map((line) => line.trimEnd());
-}
-
-function wrapText(text: string, font: { widthOfTextAtSize: (input: string, size: number) => number }, size: number, maxWidth: number): string[] {
-	if (text.length === 0) {
-		return [""];
-	}
-
-	const words = text.split(/\s+/).filter((w) => w.length > 0);
-	const lines: string[] = [];
-	let line = "";
-
-	for (const word of words) {
-		const candidate = line.length > 0 ? `${line} ${word}` : word;
-		const width = font.widthOfTextAtSize(candidate, size);
-		if (width <= maxWidth) {
-			line = candidate;
-			continue;
-		}
-
-		if (line.length > 0) {
-			lines.push(line);
-		}
-		line = word;
-	}
-
-	if (line.length > 0) {
-		lines.push(line);
-	}
-
-	return lines.length > 0 ? lines : [text];
 }

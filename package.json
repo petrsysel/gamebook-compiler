@@ -25,6 +25,7 @@
 	},
 	"dependencies": {
 		"@pdf-lib/fontkit": "^1.1.1",
+		"docx": "^9.5.1",
 		"obsidian": "latest",
 		"pdf-lib": "^1.17.1",
 		"remark-gfm": "^4.0.1",
