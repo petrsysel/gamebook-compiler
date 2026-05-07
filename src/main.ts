@@ -139,19 +139,33 @@ export default class GamebookCompilerPlugin extends Plugin {
 
 	private async createSupportFiles(): Promise<void> {
 		await this.ensureFolder(BOOK_CONTENT_FOLDER);
+		const created: string[] = [];
+		const skipped: string[] = [];
 		await this.createVaultFileIfMissing(
 			METADATA_PATH,
 			["title: Gamebook", "subtitle: ", "author: ", "", "<!-- Fill values for title page -->", ""].join("\n"),
+			created,
+			skipped,
 		);
 		await this.createVaultFileIfMissing(
 			RULES_PATH,
 			["# Pravidla", "", "Sem napis pravidla hry. Tento obsah se vlozi za titulni stranku.", ""].join("\n"),
+			created,
+			skipped,
 		);
 		await this.createVaultFileIfMissing(
 			BACK_COVER_PATH,
 			["# Zadni strana", "", "Kratky popis knihy pro budouci pouziti (napr. zadni strana zinu).", ""].join("\n"),
+			created,
+			skipped,
 		);
-		new Notice(`Created: ${METADATA_PATH}, ${RULES_PATH}, ${BACK_COVER_PATH}`);
+		if (created.length === 0) {
+			new Notice("Support files already exist. Nothing was changed.");
+			return;
+		}
+		const createdMsg = `Created: ${created.join(", ")}`;
+		const skippedMsg = skipped.length > 0 ? ` | Already exists: ${skipped.join(", ")}` : "";
+		new Notice(`${createdMsg}${skippedMsg}`);
 	}
 
 	private async loadSupportContent(): Promise<{
@@ -236,16 +250,19 @@ export default class GamebookCompilerPlugin extends Plugin {
 		return await this.app.vault.create(path, content);
 	}
 
-	private async createVaultFileIfMissing(path: string, content: string): Promise<TFile> {
+	private async createVaultFileIfMissing(path: string, content: string, created: string[], skipped: string[]): Promise<TFile> {
 		const normalized = normalizePath(path);
 		const existing = this.app.vault.getAbstractFileByPath(normalized);
 		if (existing instanceof TFile) {
+			skipped.push(normalized);
 			return existing;
 		}
 		if (existing instanceof TFolder) {
 			throw new Error(`Expected file path but found folder: ${normalized}`);
 		}
-		return await this.app.vault.create(normalized, content);
+		const file = await this.app.vault.create(normalized, content);
+		created.push(normalized);
+		return file;
 	}
 
 	private getAvailableFilePath(preferredPath: string): string {
