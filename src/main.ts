@@ -104,17 +104,20 @@ export default class GamebookCompilerPlugin extends Plugin {
 				return { data: new Uint8Array(data), widthHint, type: imageType };
 			});
 			await this.ensureFolder(this.settings.outputFolder);
-			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
-			await this.upsertBinaryVaultFile(outputPath, outputDocx);
+			const preferredPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
+			const outputPath = this.getAvailableFilePath(preferredPath);
+			await this.app.vault.createBinary(outputPath, outputDocx);
+			await this.updateDocxIndex();
 			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
 			await this.writeWarningsReport(uniqueWarnings);
 
 			const warningCount = uniqueWarnings.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
 			new Notice(`Gamebook DOCX compiled: ${outputPath}${detail}`);
+			const outputFileName = this.getFileName(outputPath);
 
 			if (this.settings.openAfterCompile && this.settings.openTarget === "file") {
-				this.openFileInSystemViewer(this.settings.outputFolder, "gamebook.docx");
+				this.openFileInSystemViewer(this.settings.outputFolder, outputFileName);
 			} else if (this.settings.openAfterCompile && this.settings.openTarget === "folder") {
 				this.revealFolderInSystemExplorer(this.settings.outputFolder);
 			}
@@ -326,6 +329,81 @@ export default class GamebookCompilerPlugin extends Plugin {
 			throw new Error(`Expected file path but found folder: ${normalized}`);
 		}
 		return await this.app.vault.create(normalized, content);
+	}
+
+	private getAvailableFilePath(preferredPath: string): string {
+		const normalized = normalizePath(preferredPath);
+		if (!this.app.vault.getAbstractFileByPath(normalized)) {
+			return normalized;
+		}
+
+		const slash = normalized.lastIndexOf("/");
+		const folder = slash >= 0 ? normalized.slice(0, slash + 1) : "";
+		const fileName = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+		const dot = fileName.lastIndexOf(".");
+		const base = dot > 0 ? fileName.slice(0, dot) : fileName;
+		const ext = dot > 0 ? fileName.slice(dot) : "";
+
+		let index = 2;
+		while (true) {
+			const candidate = `${folder}${base} (${index})${ext}`;
+			if (!this.app.vault.getAbstractFileByPath(candidate)) {
+				return candidate;
+			}
+			index += 1;
+		}
+	}
+
+	private getFileName(vaultPath: string): string {
+		const normalized = normalizePath(vaultPath);
+		const slash = normalized.lastIndexOf("/");
+		return slash >= 0 ? normalized.slice(slash + 1) : normalized;
+	}
+
+	private async updateDocxIndex(): Promise<void> {
+		const outputPrefix = `${normalizePath(this.settings.outputFolder)}/`;
+		const docxFiles = this.app.vault
+			.getFiles()
+			.filter((f) => f.path.startsWith(outputPrefix) && f.extension.toLowerCase() === "docx")
+			.sort((a, b) => b.stat.mtime - a.stat.mtime);
+		const folderUri = this.getOutputFolderFileUri();
+
+		const lines: string[] = [
+			"# DOCX exports",
+			"",
+			`Count: **${docxFiles.length}**`,
+			folderUri ? `Folder: [Open output folder](${folderUri})` : "Folder: (desktop file link unavailable)",
+			"",
+		];
+
+		if (docxFiles.length === 0) {
+			lines.push("No DOCX exports yet.", "");
+		} else {
+			for (const file of docxFiles) {
+				const modified = new Date(file.stat.mtime).toLocaleString();
+				const sizeKb = (file.stat.size / 1024).toFixed(1);
+				lines.push(`- \`${this.getFileName(file.path)}\` — ${sizeKb} KB — ${modified}`);
+			}
+			lines.push("");
+		}
+
+		const indexPath = normalizePath(`${this.settings.outputFolder}/index.md`);
+		await this.upsertVaultFile(indexPath, lines.join("\n"));
+	}
+
+	private getOutputFolderFileUri(): string | null {
+		const adapter = this.app.vault.adapter;
+		if (!(adapter instanceof FileSystemAdapter)) {
+			return null;
+		}
+		const basePath = adapter.getBasePath().replace(/\\/g, "/");
+		const folder = normalizePath(this.settings.outputFolder);
+		const absolute = `${basePath}/${folder}`;
+		const encoded = absolute
+			.split("/")
+			.map((segment) => encodeURIComponent(segment))
+			.join("/");
+		return `file:///${encoded}`;
 	}
 
 	private async upsertBinaryVaultFile(path: string, content: Uint8Array): Promise<void> {
