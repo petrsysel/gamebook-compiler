@@ -4,6 +4,9 @@ type DocxScene = {
 	number: number;
 	contentMarkdown: string;
 };
+const BODY_LINE_SPACING_TWIPS = 240;
+const SECTION_HEADER_BEFORE_TWIPS = 240;
+const SECTION_HEADER_AFTER_TWIPS = 60;
 
 export async function renderDocxDocument(title: string, scenes: DocxScene[]): Promise<Uint8Array> {
 	const paragraphs: Paragraph[] = [];
@@ -22,7 +25,6 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[]): Pr
 			new Paragraph({
 				style: "SectionHeader",
 				text: String(scene.number),
-				spacing: { before: 160, after: 120 },
 			}),
 		);
 
@@ -45,6 +47,13 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[]): Pr
 
 	const doc = new Document({
 		styles: {
+			default: {
+				document: {
+					run: {
+						size: 22,
+					},
+				},
+			},
 			paragraphStyles: [
 				{
 					id: "SectionHeader",
@@ -53,16 +62,34 @@ export async function renderDocxDocument(title: string, scenes: DocxScene[]): Pr
 					quickFormat: true,
 					run: {
 						bold: true,
-						size: 24,
+						size: 22,
 					},
 					paragraph: {
 						alignment: AlignmentType.CENTER,
-						spacing: { before: 160, after: 120 },
+						spacing: { before: SECTION_HEADER_BEFORE_TWIPS, after: SECTION_HEADER_AFTER_TWIPS },
 					},
 				},
 			],
 		},
-		sections: [{ properties: {}, children: paragraphs }],
+		sections: [
+			{
+				properties: {
+					page: {
+						size: {
+							width: 8391,
+							height: 11906,
+						},
+						margin: {
+							top: 567,
+							right: 567,
+							bottom: 567,
+							left: 567,
+						},
+					},
+				},
+				children: paragraphs,
+			},
+		],
 	});
 
 	return await Packer.toBuffer(doc);
