@@ -2,7 +2,7 @@
 
 Gamebook Compiler compiles linked Obsidian markdown notes into a `.docx` document designed for **booklet / zine printing**.
 
-The plugin is currently focused on a practical author workflow:
+The plugin is currently focused on a workflow:
 - write scenes as separate notes,
 - start compilation from the current (start) note,
 - generate a print-oriented DOCX output with front matter and back-cover text.
