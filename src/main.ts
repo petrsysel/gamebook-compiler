@@ -1,99 +1,125 @@
-import {App, Editor, MarkdownView, Modal, Notice, Plugin} from 'obsidian';
-import {DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab} from "./settings";
+import { MarkdownView, Notice, Plugin, TFile, TFolder, normalizePath } from "obsidian";
+import { assignNumbers } from "./compiler/assignNumbers";
+import { collectGraph } from "./compiler/collectGraph";
+import { replaceLinks } from "./compiler/replaceLinks";
+import { renderHtmlDocument } from "./renderer/renderHtml";
+import { renderMarkdown } from "./renderer/renderMarkdown";
+import { DEFAULT_SETTINGS, GamebookSettingTab, GamebookSettings } from "./settings";
+import { DEFAULT_GAMEBOOK_THEME } from "./styles/defaultTheme";
 
-// Remember to rename these classes and interfaces!
+export default class GamebookCompilerPlugin extends Plugin {
+	settings: GamebookSettings;
 
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
-
-	async onload() {
+	async onload(): Promise<void> {
 		await this.loadSettings();
+		this.addSettingTab(new GamebookSettingTab(this.app, this));
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
-
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				editor.replaceSelection('Sample editor command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
+			id: "compile-current-note-to-html",
+			name: "Gamebook Compiler: Compile current note to HTML",
 			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
+				const activeFile = this.app.workspace.getActiveFile();
+				const isMarkdown = activeFile?.extension === "md";
+				if (!isMarkdown) {
+					return false;
 				}
-				return false;
-			}
+				if (!checking) {
+					void this.compileCurrentNote();
+				}
+				return true;
+			},
 		});
-
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			new Notice("Click");
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
-
 	}
 
-	onunload() {
+	async loadSettings(): Promise<void> {
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<GamebookSettings>);
 	}
 
-	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<MyPluginSettings>);
-	}
-
-	async saveSettings() {
+	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 	}
-}
 
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
+	private async compileCurrentNote(): Promise<void> {
+		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+		const startFile = view?.file;
+		if (!startFile) {
+			new Notice("Open a markdown note first.");
+			return;
+		}
+
+		try {
+			const graph = collectGraph(this.app, startFile);
+			const numbering = assignNumbers(graph.scenes, startFile.path, this.settings.seed);
+			const sections: string[] = [];
+
+			for (const sceneFile of numbering.orderedScenes) {
+				const rawMarkdown = await this.app.vault.cachedRead(sceneFile);
+				const replaced = replaceLinks(rawMarkdown, sceneFile.path, numbering.sceneNumberByPath, this.app, graph.missingLinks);
+				const rendered = await renderMarkdown(replaced.markdown);
+				sections.push(
+					`<section class="scene"><h2>${numbering.sceneNumberByPath.get(sceneFile.path)}</h2><div class="scene-content">${rendered}</div></section>`,
+				);
+			}
+
+			const outputHtml = renderHtmlDocument({
+				title: this.settings.title,
+				css: DEFAULT_GAMEBOOK_THEME,
+				scenesHtml: sections.join("\n"),
+			});
+
+			const outputPath = normalizePath(`${this.settings.outputFolder}/gamebook.html`);
+			await this.ensureFolder(this.settings.outputFolder);
+			const outputFile = await this.upsertVaultFile(outputPath, outputHtml);
+
+			const warningCount = graph.missingLinks.length;
+			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
+			new Notice(`Gamebook compiled: ${outputPath}${detail}`);
+			if (this.settings.openAfterCompile) {
+				await this.app.workspace.getLeaf(true).openFile(outputFile);
+			}
+		} catch (error) {
+			console.error("Gamebook compilation failed", error);
+			new Notice("Gamebook compilation failed. See console for details.");
+		}
 	}
 
-	onOpen() {
-		let {contentEl} = this;
-		contentEl.setText('Woah!');
+	private async ensureFolder(folderPath: string): Promise<void> {
+		const normalized = normalizePath(folderPath);
+		if (normalized === ".") {
+			return;
+		}
+
+		const parts = normalized.split("/").filter((part) => part.length > 0);
+		let cursor = "";
+		for (const part of parts) {
+			cursor = cursor ? `${cursor}/${part}` : part;
+			const existing = this.app.vault.getAbstractFileByPath(cursor);
+			if (existing instanceof TFolder) {
+				continue;
+			}
+			if (existing instanceof TFile) {
+				await this.app.vault.delete(existing, true);
+			}
+			try {
+				await this.app.vault.createFolder(cursor);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				if (!message.includes("Folder already exists")) {
+					throw error;
+				}
+			}
+		}
 	}
 
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
+	private async upsertVaultFile(path: string, content: string): Promise<TFile> {
+		const existing = this.app.vault.getAbstractFileByPath(path);
+		if (existing instanceof TFile) {
+			await this.app.vault.modify(existing, content);
+			return existing;
+		}
+		if (existing instanceof TFolder) {
+			await this.app.vault.delete(existing, true);
+		}
+		return await this.app.vault.create(path, content);
 	}
 }

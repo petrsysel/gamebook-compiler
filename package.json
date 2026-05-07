@@ -24,6 +24,10 @@
 		"jiti": "2.6.1"
 	},
 	"dependencies": {
-		"obsidian": "latest"
+		"obsidian": "latest",
+		"remark-gfm": "^4.0.1",
+		"remark-html": "^16.0.1",
+		"remark-parse": "^11.0.0",
+		"unified": "^11.0.5"
 	}
 }
