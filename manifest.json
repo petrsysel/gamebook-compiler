@@ -1,7 +1,7 @@
 {
 	"id": "gamebook-compiler",
 	"name": "Gamebook Compiler",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"minAppVersion": "0.15.0",
 	"description": "Compiles linked markdown notes into a numbered gamebook DOCX document.",
 	"author": "Petr Sysel",

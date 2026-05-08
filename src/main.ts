@@ -240,7 +240,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 				continue;
 			}
 			if (existing instanceof TFile) {
-				await this.app.vault.delete(existing, true);
+				await this.app.fileManager.trashFile(existing);
 			}
 			try {
 				await this.app.vault.createFolder(cursor);
@@ -260,7 +260,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 			return existing;
 		}
 		if (existing instanceof TFolder) {
-			await this.app.vault.delete(existing, true);
+			await this.app.fileManager.trashFile(existing);
 		}
 		return await this.app.vault.create(path, content);
 	}
