@@ -1,4 +1,4 @@
-import { AlignmentType, Document, HeadingLevel, ImageRun, Packer, Paragraph, TextRun } from "docx";
+import { AlignmentType, Document, ImageRun, Packer, Paragraph, TextRun } from "docx";
 
 type DocxScene = {
 	number: number;
@@ -10,7 +10,6 @@ type BookMetadata = {
 	author: string;
 	subtitle?: string;
 };
-const BODY_LINE_SPACING_TWIPS = 240;
 const SECTION_HEADER_BEFORE_TWIPS = 240;
 const SECTION_HEADER_AFTER_TWIPS = 60;
 const FRONT_TITLE_SIZE = 52;
@@ -336,7 +335,9 @@ function getUserHeadingStyleId(level: number): string {
 }
 
 async function getImageDimensions(data: Uint8Array): Promise<{ width: number; height: number }> {
-	const blob = new Blob([data]);
+	const copy = new Uint8Array(data.byteLength);
+	copy.set(data);
+	const blob = new Blob([copy.buffer]);
 	const imageUrl = URL.createObjectURL(blob);
 	try {
 		const image = await loadImage(imageUrl);

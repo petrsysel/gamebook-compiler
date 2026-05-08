@@ -13,7 +13,17 @@ const RULES_PATH = `${BOOK_CONTENT_FOLDER}/rules.md`;
 const BACK_COVER_PATH = `${BOOK_CONTENT_FOLDER}/back-cover.md`;
 
 export default class GamebookCompilerPlugin extends Plugin {
-	settings: GamebookSettings;
+	settings!: GamebookSettings;
+
+	private toUint8Array(data: ArrayBuffer | Uint8Array): Uint8Array {
+		return data instanceof Uint8Array ? data : new Uint8Array(data);
+	}
+
+	private toArrayBuffer(data: Uint8Array): ArrayBuffer {
+		const copy = new Uint8Array(data.byteLength);
+		copy.set(data);
+		return copy.buffer;
+	}
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -21,7 +31,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 
 		this.addCommand({
 			id: "compile-to-docx",
-			name: "Compile to DOCX",
+			name: "Compile to docx",
 			checkCallback: (checking: boolean) => {
 				const activeFile = this.app.workspace.getActiveFile();
 				if (activeFile?.extension !== "md") {
@@ -35,7 +45,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		});
 
 		this.addCommand({
-			id: "open-gamebook-compiler-settings",
+			id: "open-settings",
 			name: "Open settings",
 			callback: () => {
 				(this.app as unknown as { setting: { open: () => void; openTabById: (id: string) => void } }).setting.open();
@@ -64,7 +74,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 		const startFile = view?.file;
 		if (!startFile) {
-			new Notice("Open a markdown note first.");
+			new Notice("Open a Markdown note first.");
 			return;
 		}
 
@@ -113,15 +123,15 @@ export default class GamebookCompilerPlugin extends Plugin {
 					if (!imageType) {
 						return null;
 					}
-					const data = await this.app.vault.adapter.readBinary(dest.path);
-					return { data: new Uint8Array(data), widthHint, type: imageType };
+					const data = await this.app.vault.adapter.readBinary(dest.path) as ArrayBuffer | Uint8Array;
+					return { data: this.toUint8Array(data), widthHint, type: imageType };
 				},
 			);
 
 			await this.ensureFolder(this.settings.outputFolder);
 			const preferredPath = normalizePath(`${this.settings.outputFolder}/gamebook.docx`);
 			const outputPath = this.getAvailableFilePath(preferredPath);
-			await this.app.vault.createBinary(outputPath, outputDocx);
+			await this.app.vault.createBinary(outputPath, this.toArrayBuffer(outputDocx));
 
 			await this.updateDocxIndex();
 			const uniqueWarnings = this.deduplicateMissingLinks(graph.missingLinks);
@@ -129,7 +139,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 
 			const warningCount = uniqueWarnings.length;
 			const detail = warningCount > 0 ? ` (${warningCount} warning links)` : "";
-			new Notice(`Gamebook DOCX compiled: ${outputPath}${detail}`);
+			new Notice(`Gamebook docx compiled: ${outputPath}${detail}`);
 
 			if (this.settings.openAfterCompile && this.settings.openTarget === "file") {
 				this.openFileInSystemViewer(this.settings.outputFolder, this.getFileName(outputPath));
@@ -138,7 +148,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 			}
 		} catch (error) {
 			console.error("Gamebook DOCX compilation failed", error);
-			new Notice("Gamebook DOCX compilation failed. See console for details.");
+			new Notice("Gamebook docx compilation failed. See console for details.");
 		}
 	}
 
@@ -169,7 +179,7 @@ export default class GamebookCompilerPlugin extends Plugin {
 			return;
 		}
 		const createdMsg = `Created: ${created.join(", ")}`;
-		const skippedMsg = skipped.length > 0 ? ` | Already exists: ${skipped.join(", ")}` : "";
+		const skippedMsg = skipped.length > 0 ? ` | already exists: ${skipped.join(", ")}` : "";
 		new Notice(`${createdMsg}${skippedMsg}`);
 	}
 

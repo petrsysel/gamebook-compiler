@@ -36,11 +36,11 @@ export class GamebookSettingTab extends PluginSettingTab {
 		containerEl.empty();
 
 		new Setting(containerEl)
-			.setName("Seed")
+			.setName("Scene order seed")
 			.setDesc("Deterministic ordering seed for scene numbers after scene 1.")
 			.addText((text) =>
 				text
-					.setPlaceholder("default")
+					.setPlaceholder("Default")
 					.setValue(this.plugin.settings.seed)
 					.onChange(async (value) => {
 						this.plugin.settings.seed = value.trim() || "default";
@@ -50,10 +50,10 @@ export class GamebookSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName("Output folder")
-			.setDesc("Vault-relative folder where compiled DOCX is stored.")
+			.setDesc("Vault-relative folder where compiled docx is stored.")
 			.addText((text) =>
 				text
-					.setPlaceholder("gamebook-output")
+					.setPlaceholder("Gamebook-output")
 					.setValue(this.plugin.settings.outputFolder)
 					.onChange(async (value) => {
 						this.plugin.settings.outputFolder = value.trim() || "gamebook-output";
@@ -92,18 +92,20 @@ export class GamebookSettingTab extends PluginSettingTab {
 					.addOption("file", "File")
 					.addOption("folder", "Folder")
 					.setValue(this.plugin.settings.openTarget)
-					.onChange(async (value: "file" | "folder") => {
+					.onChange(async (value: string) => {
+						if (value !== "file" && value !== "folder") {
+							return;
+						}
 						this.plugin.settings.openTarget = value;
 						await this.plugin.saveSettings();
 					}),
 			);
 
 
-		containerEl.createEl("h3", { text: "Front and back matter" });
-		containerEl.createEl("p", {
-			text: "Choose which support sections are included in the compiled document.",
-			cls: "setting-item-description",
-		});
+		new Setting(containerEl)
+			.setName("Front and back matter")
+			.setDesc("Choose which support sections are included in the compiled document.")
+			.setHeading();
 
 		new Setting(containerEl)
 			.setName("Include title page")
