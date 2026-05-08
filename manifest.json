@@ -3,7 +3,7 @@
 	"name": "Gamebook Compiler",
 	"version": "1.0.0",
 	"minAppVersion": "0.15.0",
-	"description": "Compiles linked markdown notes into a numbered gamebook HTML document.",
+	"description": "Compiles linked markdown notes into a numbered gamebook DOCX document.",
 	"author": "Petr Sysel",
 	"authorUrl": "https://petrsysel.com",
 	"fundingUrl": "https://petrsysel.com",

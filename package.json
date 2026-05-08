@@ -1,7 +1,7 @@
 {
-	"name": "obsidian-sample-plugin",
+	"name": "gamebook-compiler",
 	"version": "1.0.0",
-	"description": "This is a sample plugin for Obsidian (https://obsidian.md)",
+	"description": "Obsidian plugin that compiles linked markdown notes into a numbered gamebook DOCX document.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
