@@ -1,11 +1,15 @@
-﻿# Gamebook Compiler (Obsidian Plugin)
+# Gamebook Compiler ([Obsidian](https://obsidian.md) Plugin)
 
-Gamebook Compiler compiles linked Obsidian markdown notes into a `.docx` document designed for **booklet / zine printing**.
+Gamebook Compiler compiles linked [Obsidian](https://obsidian.md) markdown notes into a `.docx` document designed for **booklet / zine printing**.
 
 The plugin is currently focused on a workflow:
 - write scenes as separate notes,
 - start compilation from the current (start) note,
 - generate a print-oriented DOCX output with front matter and back-cover text.
+
+## Demo
+
+![Gamebook Compiler demo](./assets/gamebook_compiler.gif)
 
 ## What the plugin does
 
@@ -64,8 +68,10 @@ npm run build
 
 ## License
 
-This project uses the **0BSD** license (common in Obsidian sample-based plugin setups). See [LICENSE](./LICENSE).
+This project uses the **MIT** license. See [LICENSE](./LICENSE).
 
 ## Credits
 
 This plugin was developed with help from **OpenAI Codex**.
+
+
